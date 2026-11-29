@@ -22,4 +22,27 @@ poetry run python -m Infrastructure.flow.drift_target data/scored_batches/batch_
 poetry run pytest -v
 ```
 
-Para comparar niveles, cambia `inference.drift_level` en `configs/drift.yaml` a `0.0`, `0.3` y `0.6`, y repite inferencia. En la validación local, PSI marcó respectivamente 0 %, 10 % y 25 % de variables con drift; con alerta configurada en 20 %, solo `0.6` alertó. La distancia de variación total de target observada fue 0.025, 0.240 y 0.465. Los módulos bajo `domain/` contienen la lógica testeable sin servidores. La API dispone de `create_app(fake_model)` para pruebas con `TestClient` y sin MLflow. La suite local queda en `18 passed`.
+# Paso 3. Levantar los servicios y comprobar Prefect
+Ejecutar docker compose up -d
+
+Comprobar que los servicios responden:
+
+http://localhost:5000: debe cargar la UI de MLflow.
+
+http://localhost:4200: debe cargar la UI de Prefect.
+
+## Actividad 2: Pipeline y empaquetado
+Crear Pipeline de entrenamiento: ingesta → entrenamiento → evaluación → registro.
+
+Crear Pipeline de inferencia se cargó el modelo por su alias champion.
+
+API de inferencia: se cargó el modelo champion.
+
+Despliegue en Prefect
+
+## Actividad 3: Monitoreo, drift y CI
+Drift emulado en la inferencia
+
+Pipelines de detección de drift
+
+Tests
