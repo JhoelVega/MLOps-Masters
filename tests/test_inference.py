@@ -1,7 +1,7 @@
 import pandas as pd
 import pytest
 
-from domain.Models import NUMERICAS, OBJETIVO
+from domain.models import VARIABLES, OBJETIVO
 from domain.inference import make_labeled_holdout, score_batch
 
 
@@ -11,7 +11,7 @@ class FakeModel:
 
 
 def labeled_data(rows=100):
-    data = {name: [float(i + 10) for i in range(rows)] for name in NUMERICAS}
+    data = {name: [float(i + 10) for i in range(rows)] for name in VARIABLES}
     for name in ("blue", "dual_sim", "four_g", "three_g", "touch_screen", "wifi"):
         data[name] = [i % 2 for i in range(rows)]
     data[OBJETIVO] = [i % 4 for i in range(rows)]

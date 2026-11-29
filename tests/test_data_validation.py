@@ -1,12 +1,12 @@
 import pandas as pd
 import pytest
 
-from domain.Models import NUMERICAS, OBJETIVO
+from domain.models import VARIABLES, OBJETIVO
 from domain.data_validation import validate_features, validate_labeled_data
 
 
 def sample_frame(rows=12):
-    data = {name: [10.0] * rows for name in NUMERICAS}
+    data = {name: [10.0] * rows for name in VARIABLES}
     for name in ("blue", "dual_sim", "four_g", "three_g", "touch_screen", "wifi"):
         data[name] = [0] * rows
     data["battery_power"] = [1000] * rows

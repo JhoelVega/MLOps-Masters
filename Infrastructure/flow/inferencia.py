@@ -11,7 +11,7 @@ import yaml
 from prefect import flow, task
 
 from domain.inference import make_labeled_holdout, score_batch
-from domain.Models import OBJETIVO
+from domain.models import OBJETIVO
 
 
 @task

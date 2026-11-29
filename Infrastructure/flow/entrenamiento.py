@@ -10,7 +10,7 @@ from mlflow import MlflowClient
 from sklearn.model_selection import train_test_split
 
 from domain.model_registry import should_promote_champion
-from domain.Models import (
+from domain.models import (
     construir_modelo,
     resolver_features,
     calcular_metricas,

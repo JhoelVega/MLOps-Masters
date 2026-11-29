@@ -1,169 +1,102 @@
-"""
-Lógica de detección de drift (sin MLflow ni Prefect).
-
-- Drift de features: Evidently (DataDriftPreset). KS para numéricas y chi² para binarias;
-  una columna tiene drift si su p-valor < stattest_threshold.
-- Drift de evento: chi² de bondad de ajuste entre la distribución de `price_range` del lote
-  y la del entrenamiento, más la diferencia máxima de proporciones por clase.
-"""
-
+"""Statistical drift functions and compatibility wrappers used by flows/tests."""
 from __future__ import annotations
 
-import re
-from dataclasses import dataclass, field
-
+from pathlib import Path
 import numpy as np
 import pandas as pd
-from evidently import DataDefinition, Dataset, Report
-from evidently.presets import DataDriftPreset
-from scipy.stats import chisquare
 
-from domain.models import BINARIAS, CLASES, NUMERICAS, OBJETIVO
+from domain.models import BINARIAS, CLASES, NUMERICAS, OBJETIVO, VARIABLES
+from domain.data_validation import validate_features, validate_labeled_data
 
-
-class LoteSinEtiquetas(ValueError):
-    """El lote no trae las etiquetas reales necesarias para el drift de evento."""
+# Keep the eight controlled continuous features in a stable order.
+DRIFT_FEATURES = ("ram", "battery_power", "px_height", "px_width", "mobile_wt", "int_memory", "talk_time", "fc")
 
 
-# ==========================
-# Drift de features
-# ==========================
-
-@dataclass
-class ResultadoDriftFeatures:
-    p_valores: dict[str, float]
-    columnas_con_drift: list[str]
-    fraccion_con_drift: float
-    umbral: float
-    alerta: bool
-    snapshot: object = field(default=None, repr=False)
-
-    def resumen(self) -> dict:
-        return {
-            "n_columnas": len(self.p_valores),
-            "columnas_con_drift": self.columnas_con_drift,
-            "n_columnas_con_drift": len(self.columnas_con_drift),
-            "fraccion_con_drift": round(self.fraccion_con_drift, 4),
-            "umbral": self.umbral,
-            "alerta": self.alerta,
-            "p_valores": {k: float(f"{v:.6g}") for k, v in self.p_valores.items()},
-        }
+def emulate_feature_drift(batch: pd.DataFrame, level: float, seed: int = 42) -> pd.DataFrame:
+    """Shift only the configured numeric columns; retain input rows, order, and other columns."""
+    level = float(level)
+    if not 0.0 <= level <= 1.0:
+        raise ValueError("El nivel de drift debe estar entre 0.0 y 1.0")
+    result = batch.copy()
+    if level == 0.0:
+        return result
+    count = int(round(level * len(DRIFT_FEATURES)))
+    for column in DRIFT_FEATURES[:count]:
+        if column not in result.columns:
+            continue
+        values = pd.to_numeric(result[column], errors="raise")
+        reference_high = float(values.quantile(0.95))
+        result[column] = values * (1.0 - level) + reference_high * level
+    return result
 
 
-def _definicion(columnas: list[str]) -> DataDefinition:
-    return DataDefinition(
-        numerical_columns=[c for c in columnas if c in NUMERICAS],
-        categorical_columns=[c for c in columnas if c in BINARIAS],
+def emulate_target_drift(labels: pd.Series, level: float, seed: int = 42) -> pd.Series:
+    level = float(level)
+    if not 0.0 <= level <= 1.0:
+        raise ValueError("El nivel de drift debe estar entre 0.0 y 1.0")
+    if level == 0.0 or labels.empty:
+        return labels.copy()
+    rng = np.random.default_rng(seed)
+    values = labels.to_numpy(copy=True)
+    mask = (values < max(CLASES)) & (rng.random(len(values)) < level)
+    values[mask] = max(CLASES)
+    return pd.Series(values, index=labels.index, name=labels.name)
+
+
+def _psi(reference: pd.Series, current: pd.Series, bins: int = 10) -> float:
+    ref = pd.to_numeric(reference, errors="coerce").dropna().to_numpy(dtype=float)
+    cur = pd.to_numeric(current, errors="coerce").dropna().to_numpy(dtype=float)
+    if not len(ref) or not len(cur):
+        return 0.0
+    edges = np.unique(np.quantile(ref, np.linspace(0, 1, bins + 1)))
+    if len(edges) < 2:
+        return 0.0
+    edges[0], edges[-1] = -np.inf, np.inf
+    ref_hist = np.histogram(ref, bins=edges)[0].astype(float)
+    cur_hist = np.histogram(cur, bins=edges)[0].astype(float)
+    ref_pct = np.clip(ref_hist / ref_hist.sum(), 1e-6, None)
+    cur_pct = np.clip(cur_hist / cur_hist.sum(), 1e-6, None)
+    return float(np.sum((cur_pct - ref_pct) * np.log(cur_pct / ref_pct)))
+
+
+def feature_drift_summary(reference: pd.DataFrame, current: pd.DataFrame, psi_threshold: float = 0.2) -> dict:
+    columns = [column for column in VARIABLES if column in current.columns and column in reference.columns]
+    if not columns:
+        raise ValueError("No hay features comunes para comparar")
+    scores = {}
+    for column in columns:
+        if column in BINARIAS:
+            scores[column] = abs(float(current[column].mean()) - float(reference[column].mean()))
+        else:
+            scores[column] = _psi(reference[column], current[column])
+    drifted = [column for column, score in scores.items() if score >= psi_threshold]
+    # Drift fraction uses the numeric PSI population; binary rate deltas remain listed separately.
+    denominator = max(1, sum(column not in BINARIAS for column in scores))
+    numeric_drifted = sum(column in drifted and column not in BINARIAS for column in scores)
+    return {"psi_threshold": float(psi_threshold), "feature_scores": scores,
+            "drifted_features": drifted, "drifted_fraction": numeric_drifted / denominator}
+
+
+def target_drift_summary(reference: pd.DataFrame, current: pd.DataFrame) -> dict:
+    validate_labeled_data(reference)
+    validate_labeled_data(current)
+    ref_rates = reference[OBJETIVO].value_counts(normalize=True).reindex(CLASES, fill_value=0)
+    cur_rates = current[OBJETIVO].value_counts(normalize=True).reindex(CLASES, fill_value=0)
+    rates = {str(label): {"reference": float(ref_rates[label]), "current": float(cur_rates[label])} for label in CLASES}
+    distance = 0.5 * sum(abs(rate["reference"] - rate["current"]) for rate in rates.values())
+    return {"class_rates": rates, "total_variation": float(distance)}
+
+
+def build_evidently_report(reference: pd.DataFrame, current: pd.DataFrame, output_path: str) -> None:
+    from evidently import DataDefinition, Dataset, Report
+    from evidently.presets import DataDriftPreset
+    columns = [column for column in VARIABLES if column in current.columns and column in reference.columns]
+    definition = DataDefinition(
+        numerical_columns=[column for column in columns if column not in BINARIAS],
+        categorical_columns=[column for column in columns if column in BINARIAS],
     )
-
-
-def construir_reporte(columnas: list[str], stattest_threshold: float = 0.05) -> Report:
-    return Report([
-        DataDriftPreset(
-            columns=columnas,
-            num_method="ks",
-            cat_method="chisquare",
-            threshold=stattest_threshold,
-        )
-    ])
-
-
-def extraer_p_valores(snapshot_dict: dict) -> dict[str, float]:
-    """Lee el p-valor de cada `ValueDrift(column=...)` del snapshot de Evidently."""
-    p_valores = {}
-    for metrica in snapshot_dict.get("metrics", []):
-        m = re.match(r"ValueDrift\(column=([^,)]+)", metrica.get("metric_id", ""))
-        if m:
-            p_valores[m.group(1)] = float(metrica["value"])
-    return p_valores
-
-
-def evaluar_p_valores(p_valores: dict[str, float], stattest_threshold: float, umbral_fraccion: float):
-    """Devuelve (columnas_con_drift, fraccion, alerta)."""
-    if not p_valores:
-        raise ValueError("No hay p-valores para evaluar")
-    con_drift = sorted(c for c, p in p_valores.items() if p < stattest_threshold)
-    fraccion = len(con_drift) / len(p_valores)
-    return con_drift, fraccion, debe_alertar(fraccion, umbral_fraccion)
-
-
-def debe_alertar(fraccion: float, umbral: float) -> bool:
-    return fraccion > umbral
-
-
-def calcular_drift_features(
-    referencia: pd.DataFrame,
-    lote: pd.DataFrame,
-    columnas: list[str],
-    stattest_threshold: float = 0.05,
-    umbral_fraccion: float = 0.30,
-) -> ResultadoDriftFeatures:
-    faltantes = [c for c in columnas if c not in lote.columns]
-    if faltantes:
-        raise ValueError(f"El lote no tiene las columnas: {faltantes}")
-
-    definicion = _definicion(columnas)
-    ref = Dataset.from_pandas(referencia[columnas], data_definition=definicion)
-    cur = Dataset.from_pandas(lote[columnas], data_definition=definicion)
-    snapshot = construir_reporte(columnas, stattest_threshold).run(cur, ref)
-
-    p_valores = extraer_p_valores(snapshot.dict())
-    con_drift, fraccion, alerta = evaluar_p_valores(p_valores, stattest_threshold, umbral_fraccion)
-    return ResultadoDriftFeatures(p_valores, con_drift, fraccion, umbral_fraccion, alerta, snapshot)
-
-
-# ==========================
-# Drift de evento (target)
-# ==========================
-
-def validar_etiquetas(lote: pd.DataFrame) -> pd.Series:
-    """Devuelve las etiquetas reales del lote o lanza LoteSinEtiquetas con un mensaje claro."""
-    if OBJETIVO not in lote.columns:
-        raise LoteSinEtiquetas(
-            f"El lote no tiene la columna '{OBJETIVO}'. El drift de evento necesita las etiquetas "
-            "reales; espera a que lleguen (pueden llegar con retraso) y vuelve a ejecutar."
-        )
-    y = lote[OBJETIVO]
-    if y.isna().any():
-        raise LoteSinEtiquetas(
-            f"El lote tiene {int(y.isna().sum())} de {len(y)} filas sin etiqueta real en '{OBJETIVO}'. "
-            "Completa las etiquetas antes de calcular el drift de evento."
-        )
-    invalidas = set(y.unique()) - set(CLASES)
-    if invalidas:
-        raise ValueError(f"Etiquetas fuera de {CLASES}: {sorted(invalidas)}")
-    return y.astype(int)
-
-
-def proporciones(y: pd.Series) -> pd.Series:
-    return y.value_counts(normalize=True).reindex(CLASES, fill_value=0.0)
-
-
-def calcular_drift_evento(y_referencia: pd.Series, lote: pd.DataFrame, alpha: float = 0.05) -> dict:
-    y_lote = validar_etiquetas(lote)
-    p_ref = proporciones(y_referencia)
-    p_lote = proporciones(y_lote)
-
-    observados = y_lote.value_counts().reindex(CLASES, fill_value=0).to_numpy()
-    esperados = p_ref.to_numpy() * len(y_lote)
-    estadistico, p_valor = chisquare(observados, esperados)
-
-    diferencia = (p_lote - p_ref).abs()
-    return {
-        "n_lote": int(len(y_lote)),
-        "proporcion_referencia": {int(k): round(float(v), 4) for k, v in p_ref.items()},
-        "proporcion_lote": {int(k): round(float(v), 4) for k, v in p_lote.items()},
-        "diferencia_max": round(float(diferencia.max()), 4),
-        "chi2": round(float(estadistico), 4),
-        "p_valor": float(f"{p_valor:.6g}"),
-        "alpha": alpha,
-        "drift": bool(p_valor < alpha),
-        "alerta": bool(p_valor < alpha),
-    }
-
-
-def psi(referencia: np.ndarray, actual: np.ndarray, eps: float = 1e-6) -> float:
-    """Population Stability Index entre dos vectores de proporciones."""
-    r = np.clip(np.asarray(referencia, float), eps, None)
-    a = np.clip(np.asarray(actual, float), eps, None)
-    return float(np.sum((a - r) * np.log(a / r)))
+    ref = Dataset.from_pandas(reference[columns], data_definition=definition)
+    cur = Dataset.from_pandas(current[columns], data_definition=definition)
+    snapshot = Report([DataDriftPreset(columns=columns)]).run(cur, ref)
+    Path(output_path).parent.mkdir(parents=True, exist_ok=True)
+    snapshot.save_html(output_path)

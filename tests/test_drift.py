@@ -1,7 +1,7 @@
 import pandas as pd
 import pytest
 
-from domain.Models import NUMERICAS, OBJETIVO
+from domain.models import VARIABLES, OBJETIVO
 from domain.drift import (
     DRIFT_FEATURES,
     emulate_feature_drift,
@@ -12,7 +12,7 @@ from domain.drift import (
 
 
 def sample_frame(rows=500):
-    data = {name: [float(i + 10) for i in range(rows)] for name in NUMERICAS}
+    data = {name: [float(i + 10) for i in range(rows)] for name in VARIABLES}
     for name in ("blue", "dual_sim", "four_g", "three_g", "touch_screen", "wifi"):
         data[name] = [i % 2 for i in range(rows)]
     data[OBJETIVO] = [i % 4 for i in range(rows)]
@@ -27,8 +27,8 @@ def test_emulator_is_deterministic_and_level_zero_is_identity():
 
 def test_feature_drift_reports_differ_and_high_level_exceeds_alert_threshold():
     reference = sample_frame()
-    low = emulate_feature_drift(reference[NUMERICAS], 0.0)
-    high = emulate_feature_drift(reference[NUMERICAS], 0.6)
+    low = emulate_feature_drift(reference[VARIABLES], 0.0)
+    high = emulate_feature_drift(reference[VARIABLES], 0.6)
     low_report = feature_drift_summary(reference, low, psi_threshold=0.2)
     high_report = feature_drift_summary(reference, high, psi_threshold=0.2)
     assert low_report["drifted_fraction"] <= 0.25
@@ -48,4 +48,4 @@ def test_target_drift_summary_detects_changed_class_distribution():
 
 def test_invalid_drift_level_rejected():
     with pytest.raises(ValueError, match="entre 0.0 y 1.0"):
-        emulate_feature_drift(sample_frame()[NUMERICAS], 1.2)
+        emulate_feature_drift(sample_frame()[VARIABLES], 1.2)

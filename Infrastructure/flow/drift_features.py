@@ -8,7 +8,7 @@ import pandas as pd
 import yaml
 from prefect import flow, task
 
-from domain.Models import NUMERICAS
+from domain.models import VARIABLES
 from domain.drift import build_evidently_report, feature_drift_summary
 
 

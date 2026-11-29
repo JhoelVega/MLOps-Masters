@@ -1,10 +1,10 @@
-"""Dataset schema and range checks shared by flows and tests."""
+"""Schema and range validation for mobile-price datasets."""
 from __future__ import annotations
 
 import pandas as pd
-from domain.Models import NUMERICAS, OBJETIVO
+from domain.models import BINARIAS, NUMERICAS, OBJETIVO, VARIABLES
 
-BINARY_COLUMNS = ("blue", "dual_sim", "four_g", "three_g", "touch_screen", "wifi")
+BINARY_COLUMNS = tuple(BINARIAS)
 
 
 def validate_features(data: pd.DataFrame) -> None:
@@ -23,7 +23,8 @@ def validate_features(data: pd.DataFrame) -> None:
         raise ValueError(f"Valores fuera de rango en columnas binarias: {invalid_binary}")
     if (data["battery_power"] <= 0).any() or (data["ram"] <= 0).any():
         raise ValueError("battery_power y ram deben ser positivos")
-    if (data[["fc", "int_memory", "mobile_wt", "n_cores", "pc", "px_height", "px_width", "sc_h", "sc_w", "talk_time"]] < 0).any().any():
+    nonnegative = ["fc", "int_memory", "mobile_wt", "n_cores", "pc", "px_height", "px_width", "sc_h", "sc_w", "talk_time"]
+    if (data[nonnegative] < 0).any().any():
         raise ValueError("Las variables de conteo y dimensiones no pueden ser negativas")
 
 
@@ -32,6 +33,6 @@ def validate_labeled_data(data: pd.DataFrame) -> None:
     if OBJETIVO not in data.columns:
         raise ValueError(f"Falta la etiqueta real requerida: {OBJETIVO}")
     if data[OBJETIVO].isna().any():
-        raise ValueError(f"La etiqueta {OBJETIVO} contiene valores nulos")
+        raise ValueError(f"La etiqueta real {OBJETIVO} contiene valores nulos")
     if not data[OBJETIVO].isin([0, 1, 2, 3]).all():
         raise ValueError(f"Valores inválidos en {OBJETIVO}; se esperan clases 0, 1, 2 o 3")
