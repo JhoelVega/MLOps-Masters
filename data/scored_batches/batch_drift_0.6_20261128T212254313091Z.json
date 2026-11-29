@@ -1,0 +1,6 @@
+{
+  "drift_level": 0.6,
+  "rows": 200,
+  "path": "data\\scored_batches\\batch_drift_0.6_20261128T212254313091Z.csv",
+  "timestamp_utc": "20261128T212254313091Z"
+}

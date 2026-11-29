@@ -1,0 +1,11 @@
+inference:
+  batch_size: 200
+  drift_level: 0.6
+  random_state: 42
+  batch_dir: data/scored_batches
+  model_uri: models:/mobile_price_classifier@champion
+
+detection:
+  psi_threshold: 0.2
+  alert_drifted_fraction: 0.2
+  report_dir: reports/drift
