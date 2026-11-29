@@ -9,6 +9,7 @@ import yaml
 from mlflow import MlflowClient
 from sklearn.model_selection import train_test_split
 
+from domain.model_registry import should_promote_champion
 from domain.Models import (
     construir_modelo,
     resolver_features,
@@ -180,10 +181,7 @@ def registrar_modelo(
     print(f"AUC Champion: {auc_actual}")
     print(f"AUC Nuevo: {nuevo_auc}")
 
-    if (
-        nuevo_auc >= minimo_auc
-        and nuevo_auc > auc_actual
-    ):
+    if should_promote_champion(nuevo_auc, auc_actual, minimo_auc):
         client.set_registered_model_alias(
             name=model_name,
             alias="champion",

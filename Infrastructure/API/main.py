@@ -1,24 +1,13 @@
-from fastapi import FastAPI
+"""Mobile-price API with lazy MLflow loading for offline unit tests."""
+from __future__ import annotations
+
+from fastapi import FastAPI, HTTPException
 from pydantic import BaseModel
-import mlflow
-import pandas as pd
 
-
-app = FastAPI(
-    title="Mobile Price Prediction API"
-)
-
-MODEL_NAME = (
-    "models:/mobile_price_classifier@champion"
-)
-
-model = mlflow.pyfunc.load_model(
-    MODEL_NAME
-)
+from domain.api_logic import predict_one
 
 
 class MobileFeatures(BaseModel):
-
     battery_power: int
     blue: int
     clock_speed: float
@@ -41,21 +30,29 @@ class MobileFeatures(BaseModel):
     wifi: int
 
 
-@app.get("/")
-def home():
+def create_app(model=None) -> FastAPI:
+    app = FastAPI(title="Mobile Price Prediction API")
+    app.state.model = model
 
-    return {
-        "message": "Mobile Price Prediction API"
-    }
+    def get_model():
+        if app.state.model is None:
+            import mlflow
+            app.state.model = mlflow.pyfunc.load_model("models:/mobile_price_classifier@champion")
+        return app.state.model
+
+    @app.get("/")
+    def home():
+        return {"message": "Mobile Price Prediction API"}
+
+    @app.post("/predict")
+    def predict(data: MobileFeatures):
+        try:
+            prediction = predict_one(get_model(), data.model_dump())
+        except ValueError as exc:
+            raise HTTPException(status_code=422, detail=str(exc)) from exc
+        return {"price_range": prediction}
+
+    return app
 
 
-@app.post("/predict")
-def predict(data: MobileFeatures):
-
-    df = pd.DataFrame([data.model_dump()])
-
-    pred = model.predict(df)
-
-    return {
-        "price_range": int(pred[0])
-    }
+app = create_app()

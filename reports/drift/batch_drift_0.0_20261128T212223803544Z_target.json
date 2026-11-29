@@ -1,0 +1,21 @@
+{
+  "class_rates": {
+    "0": {
+      "reference": 0.25,
+      "current": 0.245
+    },
+    "1": {
+      "reference": 0.25,
+      "current": 0.245
+    },
+    "2": {
+      "reference": 0.25,
+      "current": 0.235
+    },
+    "3": {
+      "reference": 0.25,
+      "current": 0.275
+    }
+  },
+  "total_variation": 0.025000000000000022
+}
